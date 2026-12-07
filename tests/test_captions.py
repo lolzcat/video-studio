@@ -83,7 +83,7 @@ class Captions(unittest.TestCase):
         self.assertEqual([w["s"] for c in caps for w in c["words"]], starts)   # each word pops on its own time
         for i, c in enumerate(caps):
             text = " ".join(w["t"] for w in c["words"])
-            self.assertLessEqual(len(text), 16 + 6, c)             # max_chars 16 (+6 when small words lean in)
+            self.assertLessEqual(len(text), 16, c)                 # one line at full size (max_chars 15, +1)
             for w in c["words"]:
                 self.assertGreaterEqual(w["s"], c["in"] - 1e-6)
             last = c["words"][-1]["t"]
@@ -95,8 +95,44 @@ class Captions(unittest.TestCase):
         caps, _, _ = captions(self.d, words("AI can basically build the middle of a presentation for you"),
                               {"style": "bold"})
         groups = [" ".join(w["t"] for w in c["words"]).lower() for c in caps]
-        self.assertNotIn("of a", groups)
-        self.assertTrue(any(g.startswith("of a presentation") for g in groups), groups)
+        self.assertNotIn("of a", groups)                                   # never small words alone
+
+    def test_bold_groups_never_pass_three_words_or_flash(self):     # six-months v1 review
+        line = ("Now I've done some of these challenges before, and one time I even went viral, but I never "
+                "stuck to this. So for the next 180 days, I'm going all in on content, outreach, and the gym.")
+        caps, _, _ = captions(self.d, words(line, each=0.14, gap=0.02), {"style": "bold"})
+        for c in caps[:-1]:
+            self.assertLessEqual(len(c["words"]), 4, c)                 # a 4th word only to avoid a flash
+            self.assertLessEqual(len(" ".join(w["t"] for w in c["words"])), 16, c)   # one line, full size
+        self.assertNotIn("some of", [" ".join(w["t"] for w in c["words"]).lower() for c in caps])
+
+    def test_captions_do_not_cross_a_cut(self):
+        import json, os
+        ws = words("what if you actually did that? Now I've done this before")
+        cut = ws[6]["start"] - 0.05                                  # the cut lands just before "Now"
+        ws[5]["start"], ws[5]["end"] = round(cut - 0.02, 3), round(cut + 0.3, 3)   # ASR put "that?" on the cut
+        json.dump({"segments": [{"in": 0, "out": cut}, {"in": 10, "out": 13}]},
+                  open(os.path.join(self.d, "edl_tight.json"), "w"))
+        caps, _, _ = captions(self.d, ws, {"style": "bold"})
+        for c in caps:
+            said_before = c["words"][-1]["t"].lower().startswith("that")
+            if said_before:
+                self.assertLessEqual(c["out"], cut + 1e-6, c)        # ends on the cut, not after it
+            if c["words"][0]["t"] == "Now":
+                self.assertGreaterEqual(c["in"], cut - 1e-6, c)      # never shown on the outgoing shot
+        self.assertTrue(any(c["words"][-1]["t"] == "that?" and len(c["words"]) > 1 for c in caps), caps)
+
+    def test_bold_groups_end_on_phrase_ends(self):
+        line = "I'm going all in on content, outreach, and the gym and I'm gonna document the entire process."
+        caps, _, _ = captions(self.d, words(line), {"style": "bold"})
+        groups = [" ".join(w["t"] for w in c["words"]).lower() for c in caps]
+        self.assertFalse(any(g.endswith(" the") for g in groups[:-1]), groups)
+
+    def test_phrase_fix_with_fewer_words_keeps_the_last_words_timing(self):
+        ws = words("did it. So Alex Hormozi says")
+        caps, _, _ = captions(self.d, ws, {"phrase_fixes": {"So Alex": "Alex"}})
+        alex = next(w for c in caps for w in c["words"] if w["t"] == "Alex")
+        self.assertEqual(alex["s"], ws[3]["start"])                  # Alex's own time, not "So"'s
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@ sound_plan.json (all times on the CUT timeline, seconds):
   "duck": true
 }
 Music is side-chain ducked under the voice when "duck" is true (default).
-Output is normalised to -14 LUFS integrated, -1.5 dBTP (YouTube target).
+Output is normalised to -14 LUFS integrated with the encoded file's true peak at or under
+-1 dBTP (STYLE.md S5): the limiter ceiling is lowered and the mix redone until it is.
 Also writes pre-normalisation stems to <out dir>/stems/{rest,sfx}.wav for sync_sheet.py.
 """
 import json, os, re, shutil, subprocess, sys, tempfile
@@ -82,19 +83,35 @@ def main():
         log = subprocess.run(cmd + ["-f", "null", "-"], capture_output=True, text=True).stderr
         return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log)[-1])
 
-    gain = -14.0 - measure(mixdown)
-    for _ in range(3):
-        ceiling = 10 ** ((-2.0 - gain) / 20)
-        norm = (f"alimiter=limit={min(1.0, ceiling):.4f}:attack=2:release=50:level=disabled:asc=1,"
-                f"volume={gain:.2f}dB")
-        err = -14.0 - measure(mixdown, norm)
-        if abs(err) < 0.3:
+    def true_peak(path):
+        log = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", path, "-vn", "-af", "ebur128=peak=true",
+                              "-f", "null", "-"], capture_output=True, text=True).stderr
+        m = re.findall(r"Peak:\s+(-?[\d.]+) dBFS", log)
+        return float(m[-1]) if m else -99.0
+
+    # The limiter works on sample peaks; inter-sample peaks and the AAC encode overshoot it (a
+    # boosted, peaky voice came out at -0.3 dBTP from a -2 dBFS ceiling). So measure the ENCODED
+    # file and lower the ceiling until its true peak is under -1 dBTP (STYLE.md S5).
+    limit_db = -2.0
+    for attempt in range(4):
+        gain = -14.0 - measure(mixdown)
+        for _ in range(5):
+            ceiling = 10 ** ((limit_db - gain) / 20)
+            norm = (f"alimiter=limit={min(1.0, ceiling):.4f}:attack=2:release=50:level=disabled:asc=1,"
+                    f"volume={gain:.2f}dB")
+            err = -14.0 - measure(mixdown, norm)
+            if abs(err) < 0.15:
+                break
+            gain += err
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-stats", "-i", picture, "-i", mixdown,
+                        "-af", norm, "-map", "0:v", "-map", "1:a",
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
+                        "-shortest", out], check=True)
+        tp = true_peak(out)
+        if tp <= -1.0:
             break
-        gain += err
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-stats", "-i", picture, "-i", mixdown,
-                    "-af", norm, "-map", "0:v", "-map", "1:a",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
-                    "-shortest", out], check=True)
+        limit_db -= (tp + 1.0) + 0.4
+        print(f"true peak {tp:.1f} dBTP after encode -> limiter ceiling {limit_db:.1f} dBFS, mixing again")
     shutil.rmtree(os.path.dirname(mixdown), ignore_errors=True)
     print(f"mixed {len(music_labels)} music beds, {len(sfx_labels)} sfx -> {out}")
 

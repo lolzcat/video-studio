@@ -58,15 +58,41 @@ def phrase_fix(words, fixes):
         i = 0
         while i + len(pat) <= len(words):
             if [norm(w["text"]) for w in words[i:i + len(pat)]] == pat:
-                a, b = words[i]["start"], words[i + len(pat) - 1]["end"]
-                step = (b - a) / len(rep_words)
-                new = [{**words[i], "text": t, "start": round(a + k * step, 3), "end": round(a + (k + 1) * step, 3)}
-                       for k, t in enumerate(rep_words)]
+                old = words[i:i + len(pat)]
+                if len(rep_words) < len(old):
+                    # fewer words: they keep the timing of the LAST spoken words ("So Alex" -> "Alex"
+                    # lands on "Alex", not on the dropped "So", which may sit on the previous shot)
+                    new = [{**w, "text": t} for w, t in zip(old[len(old) - len(rep_words):], rep_words)]
+                else:
+                    a, b = old[0]["start"], old[-1]["end"]
+                    step = (b - a) / len(rep_words)
+                    new = [{**old[0], "text": t, "start": round(a + k * step, 3), "end": round(a + (k + 1) * step, 3)}
+                           for k, t in enumerate(rep_words)]
                 words[i:i + len(pat)] = new
                 i += len(new)
             else:
                 i += 1
     return words
+
+
+def cut_times(workdir):
+    """Jump-cut times on the cut timeline, from edl_tight.json (written by cut.py)."""
+    p = os.path.join(workdir, "edl_tight.json")
+    if not os.path.exists(p):
+        return []
+    edl = json.load(open(p))
+    speed = 1.0
+    src = os.path.join(workdir, "edl.json")
+    if os.path.exists(src):
+        speed = float(json.load(open(src)).get("speed", 1.0))
+    out, t = [], 0.0
+    segs = edl["segments"]
+    for i, s in enumerate(segs[:-1]):
+        t += s["out"] - s["in"]
+        if segs[i + 1].get("join") == "soft":
+            t -= 0.1
+        out.append(t / speed)
+    return out
 
 
 def srt_time(t):
@@ -93,7 +119,7 @@ def main():
     max_merge = int(cfg.get("max_merge", max_w if bold else max_w + 3))
     # "max_chars": keep every caption on one line — break a group before it would pass this many
     # characters, and never merge past it (~22 for 76px Inter across 940px)
-    max_chars = cfg.get("max_chars", 16 if bold else None)
+    max_chars = cfg.get("max_chars", 15 if bold else None)   # bold 900 @100px ~ 60px/char; 940px room
     # "plain": no accent words at all (K2: a headline card owns the accent colour)
     plain = bool(cfg.get("plain", False))
 
@@ -147,16 +173,59 @@ def main():
             changed = True
             break
 
-    if bold:   # short groups strand small words ("of a" / "presentation"): lean them on the next group
+    if bold:
+        # Regroup each phrase (a run of words between sentence ends / pauses) by the split that reads
+        # best: 1-3 words a group, groups end on content words ("how in / six months" is worse than
+        # "how in six / months" is worse than "in six months"), no flashes, one line wide.
         isweak = lambda w: re.sub(r"[^\w']", "", tidy(w["text"], fixes)).lower() in weak
-        i = 0
-        while i + 1 < len(merged):
-            g, nx = merged[i], merged[i + 1]
-            if all(isweak(w) for w in g) and g[-1]["text"][-1:] not in ".?!" \
-                    and nx[0]["start"] - g[-1]["end"] < gap and chars(g + nx) <= (max_chars or 99) + 6:
-                merged[i:i + 2] = [g + nx]
-                continue
-            i += 1
+        flat = [w for g in merged for w in g]
+        runs, cur = [], []
+        for k, w in enumerate(flat):
+            cur.append(w)
+            nxt = flat[k + 1] if k + 1 < len(flat) else None
+            if nxt is None or tidy(w["text"], fixes)[-1:] in ".?!" or nxt["start"] - w["end"] >= gap \
+                    or (w["text"].endswith(",") and nxt["start"] - w["end"] >= 0.25):
+                runs.append(cur)
+                cur = []
+
+        def cost(g, last, until):
+            c = 0.0
+            if not last and isweak(g[-1]):
+                c += 10
+            if isweak(g[0]) and len(g) == 1:
+                c += 6                       # a lone small word
+            d = until - g[0]["start"]          # how long it stays up: until the next group appears
+            if d < 0.35:
+                c += 30                      # a flash nobody can read
+            elif d < 0.5:
+                c += 4
+            if len(g) == 1 and not last:
+                c += 3
+            if chars(g) > (max_chars or 99) + 1:
+                c += 100                     # wider than one line at full size: it would shrink to fit
+            if len(g) > 1 and all(isweak(w) for w in g):
+                c += 12                      # "of a": small words leaning on nothing
+            c += abs(len(g) - 2) * 0.5       # prefer 2-3 words over 1
+            if len(g) > max_w:
+                c += 6                       # a 4th word only when it saves a flash
+            return c
+
+        merged = []
+        for r in runs:
+            n = len(r)
+            best = [0.0] + [float("inf")] * n
+            back = [0] * (n + 1)
+            for j in range(1, n + 1):
+                for k in range(max(0, j - max_w - 1), j):   # max_w + 1 allowed at a cost, never wider than one line
+                    until = r[j]["start"] if j < n else r[-1]["end"] + 0.35
+                    v = best[k] + cost(r[k:j], j == n, until)
+                    if v < best[j]:
+                        best[j], back[j] = v, k
+            parts, j = [], n
+            while j > 0:
+                parts.append(r[back[j]:j])
+                j = back[j]
+            merged.extend(reversed(parts))
 
     caps = []
     for k, g in enumerate(merged):
@@ -174,6 +243,33 @@ def main():
         if ws and (not caps or re.search(r"[.?!]$", caps[-1]["words"][-1]["t"])):
             ws[0]["t"] = ws[0]["t"][:1].upper() + ws[0]["t"][1:]
         caps.append({"in": round(t_in, 3), "out": round(min(max(t_out, t_in + 0.3), nxt_in), 3), "words": ws})
+
+    # A caption never crosses a cut it doesn't belong to. ASR word times run 0.1-0.2s off around
+    # joins, so a group could appear on the outgoing shot before its word is spoken (mouth closed),
+    # or hang over the incoming one (reviewer, six-months v1).
+    for c_t in cut_times(workdir):
+        for k, c in enumerate(caps):
+            if not c["words"]:
+                continue   # emptied by an earlier cut (its one word joined the caption before it)
+            first, last = c["words"][0], c["words"][-1]
+            if c["in"] < c_t <= first["s"] + 0.15:
+                if k > 0 and re.search(r"[.?!]$", first["t"]) and len(caps[k - 1]["words"]) < 4:
+                    # a sentence's last word, timed onto the cut: it was said BEFORE the cut, so it
+                    # joins the caption before it and both end on the cut ("actually did / that?")
+                    for w in c["words"][:1]:
+                        w["s"] = round(min(w["s"], c_t - 0.12), 3)
+                    caps[k - 1]["words"] += c["words"][:1]
+                    caps[k - 1]["out"] = round(c_t, 3)
+                    c["words"] = c["words"][1:]
+                    if not c["words"]:
+                        c["out"] = c["in"]
+                        continue
+                    first = c["words"][0]
+                c["in"] = round(c_t, 3)                   # its first word is after the cut
+                first["s"] = max(first["s"], round(c_t, 3))
+            elif c["in"] < c_t < c["out"] and last["s"] < c_t - 0.05 and c["out"] - c_t < 0.45:
+                c["out"] = round(c_t, 3)                  # its last word is before the cut
+    caps = [c for c in caps if c["words"] and c["out"] - c["in"] > 0.05]
 
     cut = os.path.join(workdir, "cut.mp4")  # no cue may outlast the video (last one gets +0.5s)
     if os.path.exists(cut) and caps:

@@ -2,7 +2,8 @@
   Running scoreboard for a daily series (style short-form-v1.1 SF7). Data: scripts/daily.py
   scoreboard <series> <workdir>/public → public/scoreboard.js (window.__SCORE).
 
-  Shows  DAY 7/180 · SENT 42 · REPLIES 3 · BOOKED 1  in a top band from frame 1.
+  Shows  DAY 7/180 · SENT 42 · REPLIES 3 · BOOKED 1  in a top band from frame 1. Any number of
+  counters; numbers get thousands separators and the band shrinks its type to fit the widest totals.
   Timing (optional, in overlays.json → timings.js as a "scoreboard" card):
     "events": {"sent": 0.4, "replies": 38.2, "booked": 38.9}
   → each number counts from yesterday's total to today's at that time and flashes the accent.
@@ -46,18 +47,35 @@
     const ev = (window.__T && window.__T.scoreboard) || {};
     const q = (t) => Math.round(t * 30) / 30;
     const box = document.getElementById("score");
-    const cells = [`<span><span class="lbl">Day</span><span class="n">${S.day}</span>/${S.total_days}</span>`];
-    S.labels.forEach(function (k) {
-      const start = ev[k] !== undefined ? S.before[k] : S.after[k];
-      cells.push(`<span><span class="lbl">${k}</span><span class="n" id="score-${k}">${start}</span></span>`);
-    });
-    box.innerHTML = cells.join('<span class="sep">·</span>');
+    const fmt = (v) => Math.round(v).toLocaleString("en-US");   // 180000 -> 180,000
+    const row = (vals) => [`<span><span class="lbl">Day</span><span class="n">${S.day}</span>/${S.total_days}</span>`]
+      .concat(S.labels.map(function (k) {
+        return `<span><span class="lbl">${k}</span><span class="n" id="score-${k}">${fmt(vals(k))}</span></span>`;
+      })).join('<span class="sep">·</span>');
+    // Fit the band to the widest it will get (today's totals): shrink the type until the row fits,
+    // so 4+ counters or six-figure numbers never overflow. Rows that already fit keep full size.
+    let f = 1;
+    const size = function () {
+      box.style.fontSize = (36 * f).toFixed(1) + "px";
+      box.style.gap = (18 * f).toFixed(1) + "px";
+      box.querySelectorAll(".lbl").forEach(function (l) {
+        l.style.fontSize = (30 * f).toFixed(1) + "px"; l.style.marginRight = (12 * f).toFixed(1) + "px";
+      });
+    };
+    const used = function () {
+      return box.lastElementChild.getBoundingClientRect().right - box.firstElementChild.getBoundingClientRect().left;
+    };
+    box.innerHTML = row(function (k) { return S.after[k]; });
+    const room = box.clientWidth - 48;
+    for (let i = 0; i < 6 && used() > room; i++) { f *= room / used(); size(); }
+    box.innerHTML = row(function (k) { return ev[k] !== undefined ? S.before[k] : S.after[k]; });
+    size();
     S.labels.forEach(function (k) {
       if (ev[k] === undefined || S.before[k] === S.after[k]) return;
       const el = document.getElementById("score-" + k);
       const o = { v: S.before[k] };
       tl.to(o, { v: S.after[k], duration: Math.min(0.9, 0.15 + 0.02 * (S.after[k] - S.before[k])), ease: "power2.out",
-                 onUpdate: function () { el.textContent = Math.round(o.v); } }, q(ev[k]));
+                 onUpdate: function () { el.textContent = fmt(o.v); } }, q(ev[k]));
       tl.fromTo(el, { color: "#ffffff" }, { color: getComputedStyle(document.documentElement).getPropertyValue("--accent-0") || "#7c5cff",
                  duration: 0.12, yoyo: true, repeat: 1, ease: "power2.out" }, q(ev[k]));
     });

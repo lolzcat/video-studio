@@ -242,8 +242,13 @@ def main():
             v = f"[b{i}][z{i}]overlay={rx}:{ry}"
         parts.append(v + f",fps={fps},format=yuv420p,settb=1/{fps}[v{i}]")   # one timebase for xfade
         d = b - a
+        # Fades kill clicks at real cuts. Where the next piece simply continues in the source (a
+        # framing change mid-sentence), a fade would put a 24 ms dip in the middle of the speech.
+        joined = lambda p, n: p["src"] == n["src"] and abs(n["in"] - p["out"]) < 0.02
+        fin = "" if i > 0 and joined(segs[i - 1], s) else f",afade=t=in:d={FADE}"
+        fout = "" if i + 1 < len(segs) and joined(s, segs[i + 1]) else f",afade=t=out:st={max(0, d - FADE)}:d={FADE}"
         parts.append(f"[{k}:a]atrim={a}:{b},asetpts=PTS-STARTPTS,aresample=48000,"
-                     f"volume={gains[i]:.2f}dB,afade=t=in:d={FADE},afade=t=out:st={max(0, d - FADE)}:d={FADE}[a{i}]")
+                     f"volume={gains[i]:.2f}dB{fin}{fout}[a{i}]")
         labels.append(f"[v{i}][a{i}]")
     # Join: hard cut where framing changes or the take simply continues; a short dissolve where a
     # cut keeps the framing (otherwise the head jumps in place — reads as camera shake).
