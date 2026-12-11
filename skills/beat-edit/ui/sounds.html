@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sounds</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px 16px}
+  .col{padding:12px 14px}
+  .s{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--line)}
+  .s .n{font-family:var(--mono);font-size:12px;word-break:break-all}
+  .s.yes .n{color:var(--ok)}.s.no .n{color:var(--bad);text-decoration:line-through}
+  .play{width:30px;height:30px;padding:0;border-radius:50%}
+  .yn button{padding:4px 10px}
+  .yn button.on.y{background:var(--ok);color:#06150d;border-color:var(--ok)}
+  .yn button.on.n{background:var(--bad);color:#fff;border-color:var(--bad)}
+  .empty{color:var(--dim);font-style:italic;padding:8px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Sound library</h1><span id="nav"></span><span class="meta" id="meta"></span><span class="sp"></span>
+  <span class="msg" id="msg"></span>
+  <button id="save" class="primary">Save choices</button>
+</header>
+<main>
+  <section class="panel col"><b>Candidates</b> <span class="dim">keep only the ones you'd use again (<kbd>Y</kbd>/<kbd>N</kbd> on the playing one)</span><div id="cand"></div></section>
+  <section class="panel col"><b>Library</b> <span class="dim">what Claude is allowed to use</span><div id="lib"></div></section>
+</main>
+<audio id="a"></audio>
+<script src="common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+$("nav").innerHTML = stepsNav("sounds");
+let review = {}, current = null;
+async function boot() {
+  review = (await api.json("/lib/sounds/review.json")) || {};
+  const cand = (await api.json("/api/list?dir=lib:sounds/candidates")) || [];
+  const lib = (await api.json("/api/list?dir=lib:sounds/library")) || [];
+  $("meta").textContent = `${cand.length} to review · ${lib.length} in library`;
+  list($("cand"), cand, "sounds/candidates/", "");
+  list($("lib"), lib, "sounds/library/", "lib:");
+}
+function list(box, files, dir, prefix) {
+  box.innerHTML = files.length ? "" : '<div class="empty">empty</div>';
+  for (const f of files) {
+    const key = prefix + f, row = document.createElement("div");
+    row.className = "s " + (review[key] || ""); row.dataset.key = key;
+    row.innerHTML = `<button class="play">▶</button><span class="n">${f}</span><span class="yn">${prefix ? "" : '<button class="y">yes</button> '}<button class="n">${prefix ? "remove" : "no"}</button></span>`;
+    row.querySelector(".play").onclick = () => play(row, "/lib/" + dir + encodeURIComponent(f));
+    row.querySelector(".y")?.addEventListener("click", () => mark(row, "yes"));
+    row.querySelector(".n").onclick = () => mark(row, review[key] === "no" ? null : "no");
+    paint(row); box.append(row);
+  }
+}
+function play(row, src) { current = row; const a = $("a"); a.src = src; a.currentTime = 0; a.play(); document.querySelectorAll(".play").forEach((b) => b.textContent = "▶"); row.querySelector(".play").textContent = "♪"; }
+function mark(row, v) { if (v) review[row.dataset.key] = v; else delete review[row.dataset.key]; paint(row); $("msg").textContent = "unsaved"; }
+function paint(row) { const v = review[row.dataset.key]; row.className = "s " + (v || ""); row.querySelector(".y")?.classList.toggle("on", v === "yes"); row.querySelector(".n").classList.toggle("on", v === "no"); }
+document.addEventListener("keydown", (e) => { if (!current) return; if (e.key === "y" && current.querySelector(".y")) mark(current, "yes"); if (e.key === "n") mark(current, "no"); });
+$("save").onclick = async () => { await api.save("lib:sounds/review.json", review); flash($("msg"), "saved: tell Claude to apply your sound choices"); };
+boot();
+</script>
+</body>
+</html>

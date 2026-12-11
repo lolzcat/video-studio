@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main{display:grid;grid-template-columns:minmax(480px,1.4fr) 1fr;gap:14px;padding:14px 16px}
+  video{width:100%;background:#000;border-radius:8px;display:block}
+  #beatbar{position:relative;height:46px;margin-top:10px;background:#1b1d21;border-radius:6px;cursor:pointer;overflow:hidden}
+  .bb{position:absolute;top:0;bottom:0;border-right:1px solid #0e0f11;font:10px var(--mono);color:#cfd3d8;padding:3px 4px;overflow:hidden;white-space:nowrap}
+  .bb.alt{background:#262a31}.bb:not(.alt){background:#2e333b}
+  .bb.cur{background:#3b6fd8;color:#fff}
+  .bb.changed::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--acc)}
+  .pin{position:absolute;top:0;width:2px;height:100%;background:var(--bad)}
+  .sfx{position:absolute;bottom:0;width:2px;height:10px;background:var(--ok)}
+  #ph{position:absolute;top:0;bottom:0;width:2px;background:#fff;pointer-events:none}
+  .row{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  .side{display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 80px)}
+  .beats{overflow:auto;flex:1;padding:6px}
+  .b{padding:8px 10px;border-radius:6px;cursor:pointer;display:grid;grid-template-columns:44px 1fr;gap:8px}
+  .b:hover{background:#1d2024}.b.cur{background:#1f2a3f}
+  .b .id{font-family:var(--mono);color:var(--dim)}.b .tx{font-size:12px}.b .ti{font-weight:600}
+  .notes{padding:10px 12px;max-height:38vh;overflow:auto}
+  .note{border-top:1px solid var(--line);padding:6px 0;display:grid;grid-template-columns:62px 1fr auto;gap:8px;font-size:12px}
+  .note .tt{font-family:var(--mono);color:var(--acc);cursor:pointer}
+  .note.applied{opacity:.5}.note .st{color:var(--dim);font-size:11px}
+  .note .rep{grid-column:2/4;color:var(--dim)}
+  input[type=text]{flex:1;background:#0f1012;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px 9px;font:inherit}
+</style>
+</head>
+<body>
+<header>
+  <h1>Edit</h1><span id="nav"></span><span class="meta" id="meta"></span><span class="sp"></span>
+  <label class="dim" id="sndWrap" style="display:none"><input type="checkbox" id="snd" checked> with sound design</label>
+  <span class="msg" id="msg"></span>
+  <button id="approve" class="ok">Approve picture</button>
+</header>
+<main>
+  <section>
+    <video id="v" controls playsinline preload="auto"></video>
+    <div id="beatbar"><div id="ph"></div></div>
+    <div class="row">
+      <span class="mono dim" id="clock"></span><span class="sp" style="flex:1"></span>
+      <button id="prev">◀ beat <kbd>[</kbd></button><button id="next">beat ▶ <kbd>]</kbd></button>
+    </div>
+    <div class="row">
+      <input type="text" id="noteText" placeholder="Note at this exact second… (N to focus, Enter to pin)">
+      <button id="pin" class="primary">Pin note</button>
+    </div>
+    <div class="dim" style="font-size:12px;margin-top:6px">Notes are saved but nothing changes until you tell Claude "I left notes" in chat. Yellow underline = re-rendered in the last pass.</div>
+  </section>
+  <section class="side">
+    <div class="panel beats" id="beats"></div>
+    <div class="panel notes"><b>Notes</b> <span class="dim" id="ncount"></span><div id="notes"></div></div>
+  </section>
+</main>
+<script src="common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+$("nav").innerHTML = stepsNav("edit");
+const v = $("v");
+let ranges = [], notes = [], changed = new Set(), sfx = [], total = 1;
+async function boot() {
+  ranges = (await api.p("beat_ranges.json")) || [];
+  notes = (await api.p("notes.json")) || [];
+  changed = new Set(((await api.p("review/pass.json")) || {}).rendered || []);
+  sfx = (await api.p("sfx_markers.json")) || [];
+  total = ranges.at(-1)?.end || 1;
+  const hasSound = !!(await fetch("/p/edit_sound.mp4", {method: "HEAD"})).ok;
+  $("sndWrap").style.display = hasSound ? "" : "none";
+  setSrc(hasSound);
+  $("snd").onchange = () => { const t = v.currentTime; setSrc($("snd").checked); v.currentTime = t; };
+  $("meta").textContent = `${ranges.length} beats · ${fmt(total)}`;
+  drawBar(); listBeats(); listNotes();
+}
+function setSrc(sound) { v.src = (sound ? "/p/edit_sound.mp4" : "/p/edit.mp4") + "?v=" + Date.now(); }
+const beatAt = (t) => ranges.find((r) => t >= r.start && t < r.end) || ranges.at(-1);
+function drawBar() {
+  const bar = $("beatbar"); bar.querySelectorAll(".bb,.pin,.sfx").forEach((e) => e.remove());
+  ranges.forEach((r, i) => {
+    const d = document.createElement("div");
+    d.className = "bb" + (i % 2 ? " alt" : "") + (changed.has(r.id) ? " changed" : "");
+    d.style.left = (r.start / total * 100) + "%"; d.style.width = ((r.end - r.start) / total * 100) + "%";
+    d.textContent = r.id; d.dataset.id = r.id; d.title = `${r.id} ${r.title}`; bar.append(d);
+  });
+  notes.filter((n) => n.status !== "applied").forEach((n) => { const p = document.createElement("div"); p.className = "pin"; p.style.left = (n.t / total * 100) + "%"; p.title = n.text; bar.append(p); });
+  sfx.forEach((s) => { const p = document.createElement("div"); p.className = "sfx"; p.style.left = (s.t / total * 100) + "%"; p.title = s.file; bar.append(p); });
+}
+$("beatbar").onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); v.currentTime = (e.clientX - r.left) / r.width * total; };
+function listBeats() {
+  $("beats").innerHTML = ranges.map((r) => `<div class="b" data-id="${r.id}"><div class="id">${r.id}<br>${fmt(r.start)}</div><div><div class="ti">${esc(r.title)}</div><div class="tx dim">${esc(r.text)}</div></div></div>`).join("");
+  $("beats").querySelectorAll(".b").forEach((el) => el.onclick = () => { v.currentTime = ranges.find((r) => r.id === el.dataset.id).start + 0.001; });
+}
+function listNotes() {
+  const open = notes.filter((n) => n.status === "open").length;
+  $("ncount").textContent = `${open} open / ${notes.length}`;
+  $("notes").innerHTML = [...notes].sort((a, b) => a.t - b.t).map((n) => `<div class="note ${n.status}"><span class="tt" data-t="${n.t}">${fmt(n.t)}<br>${n.beat}</span><span>${esc(n.text)}</span><span class="st">${n.status}</span>${n.reply ? `<span class="rep">↳ ${esc(n.reply)}</span>` : ""}</div>`).join("");
+  $("notes").querySelectorAll(".tt").forEach((e) => e.onclick = () => v.currentTime = +e.dataset.t);
+}
+async function pin() {
+  const text = $("noteText").value.trim(); if (!text) return;
+  const t = +v.currentTime.toFixed(3), b = beatAt(t);
+  notes.push({id: "n" + Date.now().toString(36), t, beat: b?.id, beat_t: +(t - (b?.start || 0)).toFixed(3), text, status: "open", created: new Date().toISOString()});
+  await api.save("notes.json", notes); $("noteText").value = ""; v.focus(); drawBar(); listNotes(); flash($("msg"), "note pinned");
+}
+function esc(s) { return String(s || "").replace(/[&<>"]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+function tick() {
+  const t = v.currentTime, b = beatAt(t);
+  $("ph").style.left = (t / total * 100) + "%";
+  $("clock").textContent = `${fmt(t)} / ${fmt(total)}  ·  ${b ? b.id + " +" + (t - b.start).toFixed(2) + "s" : ""}`;
+  document.querySelectorAll(".bb.cur,.b.cur").forEach((e) => e.classList.remove("cur"));
+  if (b) document.querySelectorAll(`[data-id="${b.id}"]`).forEach((e) => e.classList.add("cur"));
+  requestAnimationFrame(tick);
+}
+const jump = (d) => { const i = ranges.indexOf(beatAt(v.currentTime)); const r = ranges[Math.max(0, Math.min(ranges.length - 1, i + d))]; if (r) v.currentTime = r.start + 0.001; };
+$("prev").onclick = () => jump(-1); $("next").onclick = () => jump(1); $("pin").onclick = pin;
+$("noteText").onkeydown = (e) => { if (e.key === "Enter") pin(); e.stopPropagation(); };
+$("noteText").onfocus = () => v.pause();
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "n") { e.preventDefault(); $("noteText").focus(); }
+  if (e.key === "[") jump(-1); if (e.key === "]") jump(1);
+  if (e.key === " " && e.target !== v) { e.preventDefault(); v.paused ? v.play() : v.pause(); }
+});
+$("approve").onclick = async () => {
+  const open = notes.filter((n) => n.status === "open").length;
+  if (open && !confirm(`${open} notes are still open. Approve the picture anyway?`)) return;
+  await api.approve("edit"); flash($("msg"), "picture approved: tell Claude in chat");
+};
+boot().then(() => requestAnimationFrame(tick));
+</script>
+</body>
+</html>
