@@ -1,0 +1,19 @@
+/* default template: the look every beat shares. Edit here, not in each beat. */
+:root {
+  --ground: #0e0f11;
+  --ink: #f4f4f2;
+  --accent: #f2b33d;
+  --muted: #9aa0a8;
+  --font-display: "Inter", "SF Pro Display", -apple-system, sans-serif;
+  --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+}
+html, body { margin: 0; overflow: hidden; background: var(--ground); }
+.stage { position: absolute; inset: 0; overflow: hidden; font-family: var(--font-display); color: var(--ink); }
+.aroll { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.gfx { position: absolute; inset: 0; pointer-events: none; }
+/* building blocks */
+.title { position: absolute; left: 96px; bottom: 120px; font-size: 84px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.02; text-shadow: 0 4px 30px rgba(0,0,0,.45); }
+.title em { font-style: normal; color: var(--accent); }
+.lower { position: absolute; left: 96px; bottom: 96px; padding: 14px 22px; background: rgba(14,15,17,.82); border-left: 6px solid var(--accent); font-size: 40px; font-weight: 600; }
+.card { position: absolute; padding: 36px 44px; background: rgba(14,15,17,.9); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; font-size: 44px; font-weight: 600; }
+.full { position: absolute; inset: 0; background: var(--ground); display: flex; align-items: center; justify-content: center; text-align: center; font-size: 110px; font-weight: 800; letter-spacing: -0.04em; }

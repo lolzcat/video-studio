@@ -9,6 +9,7 @@ Claude Code skills for Andrew's video pipeline, from idea to finished edit.
 | 3. Record | you | |
 | 4. Edit | `youtube-edit` | Raw footage to finished edit: cuts, zooms, HyperFrames graphics, B-roll, music, SFX, captions, QC, independent review |
 | 5. Review | Cut Notes page | You leave notes pinned to exact frames; Claude reads them, applies them and replies on each one |
+| 4–5 (alt) | `beat-edit` | Staged editor with approval stops: you trim the rough cut in the browser pane, approve a beat-by-beat storyboard of stills, then each beat renders as its own clip so a note re-renders one beat; curated sound library; hardware-aware final. Separate from `youtube-edit` |
 
 Each skill's `SKILL.md` has the full workflow. `youtube-edit/STYLE.md` holds the editing rules learned from feedback; `youtube-edit/references/feedback-log.md` records why each rule exists.
 
@@ -48,6 +49,8 @@ Without `--deps` it only links the skills and reports what's missing. Safe to re
 | `rubberband` (optional) | speeding clips up with the voice pitch kept (`"speed": 1.25`) | `brew install rubberband` |
 | `parakeet-mlx` | English transcription with word timings | `uv tool install parakeet-mlx --python 3.12` |
 | `mlx_whisper` | Chinese and other languages | `uv tool install mlx-whisper --python 3.12` |
+| `~/.venvs/video` (Python 3.12) | `beat-edit`: faster-whisper transcription, earshot sound effects | `uv venv ~/.venvs/video --python 3.12 && uv pip install --python ~/.venvs/video/bin/python faster-whisper "av<19" "earshot @ git+https://github.com/Leonxlnx/earshot"` (PyAV 19 breaks faster-whisper 1.2.1) |
+| `hyperframes` CLI | `beat-edit` renders and stills | `npm install -g hyperframes` |
 | HyperFrames plugin | animated graphics, captions, scoreboard | `claude plugin marketplace add heygen-com/hyperframes` then `claude plugin install hyperframes@hyperframes` |
 
 The other scripts use only the Python standard library (`python3` from macOS or Homebrew).

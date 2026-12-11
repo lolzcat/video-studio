@@ -1,0 +1,12 @@
+:root{--bg:#0e0f11;--panel:#16181b;--line:#26292e;--ink:#e8e9eb;--dim:#8b9098;--acc:#f2b33d;--ok:#4cc38a;--bad:#e5484d;--keep:#3b6fd8;--font:-apple-system,BlinkMacSystemFont,"Inter",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 var(--font)}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:14px;margin:0;font-weight:600}header .meta{color:var(--dim);font-family:var(--mono);font-size:12px}
+header .sp{flex:1}button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font:inherit;cursor:pointer}
+button:hover{border-color:#3a3e45}button.primary{background:var(--acc);color:#111;border-color:var(--acc);font-weight:600}button.ok{background:var(--ok);color:#06150d;border-color:var(--ok);font-weight:600}
+button:disabled{opacity:.4;cursor:default}.msg{color:var(--dim);font-size:12px;min-width:120px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px}
+kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--dim)}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}
+nav.steps{display:flex;gap:4px}nav.steps a{color:var(--dim);text-decoration:none;font-family:var(--mono);font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:5px}
+nav.steps a.on{color:var(--ink);border-color:var(--acc)}

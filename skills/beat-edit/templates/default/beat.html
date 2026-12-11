@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width={{W}}, height={{H}}" />
+<!-- beat {{ID}}: {{TITLE}} -->
+<link rel="stylesheet" href="assets/style.css" />
+<script src="assets/gsap.min.js"></script>
+<script src="timings.js"></script>
+<style>
+  html, body { width: {{W}}px; height: {{H}}px; }
+</style>
+</head>
+<body>
+<div id="root" class="stage" data-composition-id="main" data-start="0"
+     data-duration="{{DUR}}" data-beat-dur data-width="{{W}}" data-height="{{H}}">
+  <video id="aroll" class="clip aroll" src="clip.mp4" muted playsinline
+         data-start="0" data-duration="{{DUR}}" data-beat-dur data-track-index="0"></video>
+  <div class="gfx">
+    <!-- graphics for this beat go here -->
+  </div>
+</div>
+<script>
+  // Times come from timings.js, never typed in: W(id) = when word id is said, in this beat's seconds.
+  const B = window.__B, W = (id) => B.w[id]?.t ?? 0, WE = (id) => B.w[id]?.end ?? 0;
+  const tl = gsap.timeline({ paused: true });
+  // e.g. tl.fromTo(".title", { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, W(12));
+  window.__timelines["main"] = tl;
+  tl.seek(0);
+</script>
+</body>
+</html>

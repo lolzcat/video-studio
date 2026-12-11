@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rough cut</title>
+<link rel="stylesheet" href="common.css">
+<style>
+  main{display:grid;grid-template-columns:minmax(420px,1.1fr) 1fr;gap:14px;padding:14px 16px}
+  video{width:100%;background:#000;border-radius:8px;display:block}
+  .tl{margin:10px 0 0;position:relative;user-select:none}
+  canvas{width:100%;display:block;border-radius:6px;cursor:pointer}
+  .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  .insp{padding:10px 12px;margin-top:10px}
+  .insp .vals{font-family:var(--mono);font-size:12px}
+  .words{padding:12px 14px;max-height:calc(100vh - 120px);overflow:auto;line-height:2}
+  .w{padding:2px 1px;border-radius:3px;cursor:pointer}
+  .w.cut{color:#5b6068;text-decoration:line-through}
+  .w.filler{color:#c47f6a}
+  .w.now{background:var(--acc);color:#111;text-decoration:none}
+  .w:hover{outline:1px solid #555}
+  .gap{display:inline-block;color:#4a4f57;font-family:var(--mono);font-size:10px;padding:0 3px}
+  .help{color:var(--dim);font-size:12px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Rough cut</h1><span id="nav"></span>
+  <span class="meta" id="meta"></span><span class="sp"></span>
+  <span class="msg" id="msg"></span>
+  <button id="undo" title="Ctrl/Cmd+Z">Undo</button>
+  <button id="save">Save</button>
+  <button id="approve" class="ok">Approve rough cut</button>
+</header>
+<main>
+  <section>
+    <video id="v" src="/p/preview.mp4" preload="auto" playsinline></video>
+    <div class="tl"><canvas id="cutTl" height="56"></canvas></div>
+    <div class="tl"><canvas id="srcTl" height="18"></canvas></div>
+    <div class="row">
+      <button id="play">Play cut <kbd>space</kbd></button>
+      <button id="edge">Hear this cut point <kbd>E</kbd></button>
+      <span class="mono dim" id="clock"></span>
+    </div>
+    <div class="panel insp">
+      <div><b>Selected segment</b> <span class="vals" id="segInfo">click the timeline</span></div>
+      <div class="row">
+        <span class="dim">start</span>
+        <button data-n="in:-0.1">−0.1</button><button data-n="in:-0.04">−0.04 <kbd>,</kbd></button>
+        <button data-n="in:0.04">+0.04 <kbd>.</kbd></button><button data-n="in:0.1">+0.1</button>
+        <span class="dim" style="margin-left:10px">end</span>
+        <button data-n="out:-0.1">−0.1</button><button data-n="out:-0.04">−0.04 <kbd>;</kbd></button>
+        <button data-n="out:0.04">+0.04 <kbd>'</kbd></button><button data-n="out:0.1">+0.1</button>
+        <button id="del" style="margin-left:10px">Remove segment</button>
+      </div>
+    </div>
+    <div class="help">
+      Top bar = the cut as it will play (blocks are segments). Thin bar = the whole recording, kept parts in blue.
+      Click a word to cut it or bring it back. Double-click a word to play from it.
+      Use "Hear this cut point" to check a join: it plays the 1.5 s either side. Check lip sync while you listen.
+    </div>
+  </section>
+  <section class="panel words" id="words"></section>
+</main>
+<script src="common.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+$("nav").innerHTML = stepsNav("roughcut");
+const v = $("v");
+let words = [], cuts = null, srcDur = 0, sel = -1, undo = [], dirty = false;
+
+async function boot() {
+  words = (await api.p("words.json")) || [];
+  cuts = await api.p("cuts.json");
+  if (!cuts) { $("words").textContent = "No cuts.json yet: run roughcut.py auto first."; return; }
+  const meta = (await api.p("project.json")) || {};
+  srcDur = meta.source?.duration || words.at(-1)?.end || 1;
+  renderWords(); draw(); info();
+  const ap = (await api.p("approvals.json")) || {};
+  if (ap.roughcut) flash($("msg"), "approved " + ap.roughcut.slice(0, 16).replace("T", " "));
+}
+
+// ----- segment edits -----
+function push() { undo.push(JSON.stringify(cuts.segments)); if (undo.length > 200) undo.shift(); dirty = true; }
+function normalise() {
+  // drop slivers: segments too short to matter that hold no spoken word (leftover pads)
+  const hasWord = (g) => words.some((w) => (w.start + w.end) / 2 >= g.in && (w.start + w.end) / 2 <= g.out);
+  let s = segs(cuts).filter((g) => g.out - g.in > 0.02 && (hasWord(g) || g.out - g.in >= 0.3))
+    .map((g) => ({in: +g.in.toFixed(3), out: +g.out.toFixed(3)}));
+  const out = [];
+  for (const g of s) { const l = out.at(-1); if (l && g.in <= l.out + 0.01) l.out = Math.max(l.out, g.out); else out.push({...g}); }
+  cuts.segments = out;
+}
+function midKept(w) { return srcToCut((w.start + w.end) / 2, cuts) != null; }
+function toggleWord(w) {
+  push();
+  const i = words.indexOf(w), prev = words[i - 1], next = words[i + 1];
+  if (midKept(w)) {
+    // cut [prev.end|w.start .. w.end|next.start] from whichever segment holds it
+    const a = prev ? Math.max(prev.end, w.start - 0.03) : w.start - 0.03;
+    const b = next ? Math.min(next.start, w.end + 0.03) : w.end + 0.03;
+    const out = [];
+    for (const g of segs(cuts)) {
+      if (b <= g.in || a >= g.out) { out.push(g); continue; }
+      if (a > g.in) out.push({in: g.in, out: a});
+      if (b < g.out) out.push({in: b, out: g.out});
+    }
+    cuts.segments = out;
+  } else {
+    const pi = cuts.settings?.pad_in ?? 0.08, po = cuts.settings?.pad_out ?? 0.12;
+    const a = Math.max(prev ? prev.end : 0, w.start - pi), b = Math.min(next ? next.start : srcDur, w.end + po);
+    cuts.segments.push({in: a, out: b});
+  }
+  normalise(); afterEdit();
+}
+function nudge(edge, d) {
+  if (sel < 0) return;
+  push();
+  const s = segs(cuts), g = s[sel];
+  g[edge] = Math.max(0, Math.min(srcDur, g[edge] + d));
+  if (g.out - g.in < 0.05) g[edge] -= d;
+  cuts.segments = s; normalise(); afterEdit();
+  v.currentTime = edge === "in" ? g.in : Math.max(g.in, g.out - 1.2);
+}
+function afterEdit() { renderWords(); draw(); info(); $("msg").textContent = "unsaved changes"; $("msg").style.color = "var(--acc)"; }
+
+// ----- playback that skips removed spans -----
+let playingCut = false;
+function tick() {
+  const t = v.currentTime;
+  if (playingCut && !v.paused) {
+    const s = segs(cuts);
+    const inside = s.find((g) => t >= g.in - 0.005 && t < g.out);
+    if (!inside) { const nx = s.find((g) => g.in > t); if (nx) v.currentTime = nx.in; else { v.pause(); } }
+  }
+  const c = srcToCut(t, cuts);
+  $("clock").textContent = `cut ${fmt(c)} / ${fmt(cutDur(cuts))}   source ${fmt(t)}`;
+  highlightNow(t); draw();
+  requestAnimationFrame(tick);
+}
+function playCut() {
+  if (!v.paused) { v.pause(); return; }
+  playingCut = true;
+  if (srcToCut(v.currentTime, cuts) == null) { const nx = segs(cuts).find((g) => g.in > v.currentTime) || segs(cuts)[0]; v.currentTime = nx.in; }
+  v.play();
+}
+function hearEdge() {
+  const s = segs(cuts); if (!s.length) return;
+  const i = sel >= 0 ? sel : Math.max(0, s.findIndex((g) => v.currentTime < g.out));
+  const g = s[Math.min(i, s.length - 1)];
+  playingCut = true; v.currentTime = Math.max(g.in, g.out - 1.5); v.play();
+  const target = srcToCut(g.out, cuts) + 1.5;
+  const stop = () => { const c = srcToCut(v.currentTime, cuts); if (c != null && c >= target) { v.pause(); v.removeEventListener("timeupdate", stop); } };
+  v.addEventListener("timeupdate", stop);
+}
+
+// ----- drawing -----
+function draw() {
+  if (!cuts) return;
+  const cv = $("cutTl"), ctx = cv.getContext("2d"), W = cv.width = cv.clientWidth * devicePixelRatio, H = cv.height = 56 * devicePixelRatio;
+  const total = cutDur(cuts) || 1; ctx.clearRect(0, 0, W, H);
+  let acc = 0;
+  segs(cuts).forEach((g, i) => {
+    const x = acc / total * W, w = (g.out - g.in) / total * W;
+    ctx.fillStyle = i === sel ? "#f2b33d" : (i % 2 ? "#2d4f99" : "#3b6fd8");
+    ctx.fillRect(x, 8 * devicePixelRatio, Math.max(1, w - 1), H - 16 * devicePixelRatio);
+    acc += g.out - g.in;
+  });
+  const c = srcToCut(v.currentTime, cuts);
+  if (c != null) { ctx.fillStyle = "#fff"; ctx.fillRect(c / total * W - 1, 0, 2 * devicePixelRatio, H); }
+  const sv = $("srcTl"), sx = sv.getContext("2d"), SW = sv.width = sv.clientWidth * devicePixelRatio, SH = sv.height = 18 * devicePixelRatio;
+  sx.fillStyle = "#24272c"; sx.fillRect(0, 0, SW, SH);
+  sx.fillStyle = "#3b6fd8";
+  for (const g of segs(cuts)) sx.fillRect(g.in / srcDur * SW, 0, Math.max(1, (g.out - g.in) / srcDur * SW), SH);
+  sx.fillStyle = "#fff"; sx.fillRect(v.currentTime / srcDur * SW - 1, 0, 2, SH);
+}
+$("cutTl").addEventListener("click", (e) => {
+  const r = e.target.getBoundingClientRect(), c = (e.clientX - r.left) / r.width * cutDur(cuts);
+  let acc = 0; segs(cuts).forEach((g, i) => { if (c >= acc && c <= acc + g.out - g.in) sel = i; acc += g.out - g.in; });
+  v.currentTime = cutToSrc(c, cuts); info(); draw();
+});
+$("srcTl").addEventListener("click", (e) => { const r = e.target.getBoundingClientRect(); v.currentTime = (e.clientX - r.left) / r.width * srcDur; });
+function info() {
+  const s = segs(cuts)[sel];
+  $("segInfo").textContent = s ? `#${sel + 1} of ${cuts.segments.length}   ${fmt(s.in)} → ${fmt(s.out)}   (${(s.out - s.in).toFixed(2)}s)` : "click the timeline";
+  $("meta").textContent = `${fmt(srcDur)} recorded → ${fmt(cutDur(cuts))} cut · ${cuts.segments.length} segments`;
+}
+
+// ----- transcript -----
+function renderWords() {
+  const box = $("words"); box.innerHTML = "";
+  let prevEnd = 0;
+  words.forEach((w) => {
+    const gap = w.start - prevEnd;
+    if (gap > 0.5) { const g = document.createElement("span"); g.className = "gap"; g.textContent = `·${gap.toFixed(1)}s·`; box.append(g); }
+    const s = document.createElement("span");
+    const filler = /^(um+|uh+|erm|er|ah|uhm|hmm|mm)[,.!?]*$/i.test(w.text);
+    s.className = "w" + (midKept(w) ? "" : " cut") + (filler ? " filler" : "");
+    s.textContent = w.text; s.dataset.i = w.id; s.title = `w${w.id}  ${fmt(w.start)}–${fmt(w.end)}  p=${w.prob}`;
+    s.onclick = () => toggleWord(w);
+    s.ondblclick = () => { playingCut = true; v.currentTime = w.start; v.play(); };
+    box.append(s, " ");
+    prevEnd = w.end;
+  });
+}
+let lastNow = null;
+function highlightNow(t) {
+  const w = words.find((x) => t >= x.start && t <= x.end);
+  const el = w ? document.querySelector(`.w[data-i="${w.id}"]`) : null;
+  if (el === lastNow) return;
+  lastNow?.classList.remove("now"); el?.classList.add("now"); lastNow = el;
+  if (el && !v.paused) el.scrollIntoView({block: "nearest"});
+}
+
+// ----- save / approve -----
+function dropped() { return words.filter((w) => !midKept(w)).map((w) => w.id); }
+async function save() {
+  normalise(); cuts.dropped = dropped();
+  try { await api.save("cuts.json", cuts); dirty = false; flash($("msg"), "saved"); } catch (e) { flash($("msg"), "save failed: " + e.message, true); }
+}
+$("save").onclick = save;
+$("approve").onclick = async () => { await save(); if (!dirty) { await api.approve("roughcut"); flash($("msg"), "rough cut approved: tell Claude in chat"); } };
+$("undo").onclick = () => { if (undo.length) { cuts.segments = JSON.parse(undo.pop()); afterEdit(); } };
+$("play").onclick = playCut; $("edge").onclick = hearEdge;
+$("del").onclick = () => { if (sel < 0) return; push(); const s = segs(cuts); s.splice(sel, 1); cuts.segments = s; sel = -1; afterEdit(); };
+document.querySelectorAll("[data-n]").forEach((b) => b.onclick = () => { const [e, d] = b.dataset.n.split(":"); nudge(e, +d); });
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if ((e.metaKey || e.ctrlKey) && e.key === "z") { e.preventDefault(); $("undo").click(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); return; }
+  const k = {" ": playCut, "e": hearEdge, ",": () => nudge("in", -0.04), ".": () => nudge("in", 0.04), ";": () => nudge("out", -0.04), "'": () => nudge("out", 0.04)}[e.key];
+  if (k) { e.preventDefault(); k(); }
+});
+window.addEventListener("beforeunload", (e) => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+window.addEventListener("resize", draw);
+boot().then(() => requestAnimationFrame(tick));
+</script>
+</body>
+</html>
